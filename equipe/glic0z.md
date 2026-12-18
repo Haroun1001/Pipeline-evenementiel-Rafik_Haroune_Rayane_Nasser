@@ -29,6 +29,8 @@ Contrat d'interface : validé pour le rôle Plateforme (#3, PR #2).
 | #13 | `check.sh worker` 10/10 sous durcissement (read_only, uid 10001) ; question sur le double comptage de `jobs_failed_total` |
 | #14 | Image non-root, multi-stage, < 200 Mo, HEALTHCHECK ; proposé de passer `APP_VERSION` au build du worker |
 | #6, #8 | Seul le bloc du rôle modifié, placeholders remplacés, fiche présente, pas de conflit avec #15 |
+| #22 | Signalé que le 2e push effaçait Rayen et moi (CODEOWNERS, EQUIPE.md, fiches) ; donné les commandes pour repartir de main, testées à blanc ; approuvé après correction |
+| #24, #26 | Réponses Worker recoupées avec mes mesures (DLQ, VisibilityTimeout 30 s, partage entre replicas) ; signalé le Dockerfile en trop dans #24 |
 
 ## Une difficulté rencontrée et comment je l'ai résolue
 
@@ -58,4 +60,4 @@ Du rôle Worker : la DLQ ne marche que si le worker **ne supprime pas** un messa
   infra   11 / 11
 ```
 
-(obtenu en local avec #19, #20 et #21 fusionnées ; à refaire sur `main` après leur merge)
+(sur `main` après le merge de #19, #20 et #21, commit a29f13f)
