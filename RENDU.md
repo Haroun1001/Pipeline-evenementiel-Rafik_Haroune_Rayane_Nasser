@@ -26,23 +26,36 @@
 
 > …
 
-## 2. Rôle Worker — @…
+## 2. Rôle Worker — @RayenTrabelsi-cell
 
 **Q1.** Que se passe-t-il si le worker plante **entre** `receive_message` et `delete_message` ? Le fichier est-il perdu ? Peut-il être traité deux fois ?
 
-> …
+> Le fichier n'est pas perdu : un message reçu est seulement *invisible* pendant le visibility timeout de `jobs` (30 s, valeur par défaut : l'init ne le change pas). Sans `delete_message`, il revient dans la queue et un worker le retraite. Observé contre Floci avec l'init de la PR #19, workers arrêtés : message reçu sans delete, revenu à t+30 s avec `ApproximateReceiveCount = 2`.
+> Il peut donc être traité **deux fois** (livraison « au moins une fois »). C'est sans danger ici : `update_item` écrit le même résultat pour le même fichier (traitement idempotent), et les champs de l'API (`filename`, `submitted_at`) sont conservés.
 
 **Q2.** Quelle différence faites-vous entre une erreur « définitive » (→ `FAILED`) et une erreur « passagère » (→ retry puis DLQ) ? Donnez un exemple de chaque.
 
-> …
+> **Définitive** : réessayer ne changera rien. Exemple : objet S3 absent (`NoSuchKey`) → `PermanentError`, item `FAILED` avec `error`, message supprimé (observé : `FAILED  fichier introuvable : s3://uploads/absent-1/nope.txt`).
+> **Passagère ou inconnue** : Floci momentanément injoignable, ou message illisible (JSON invalide, champ manquant). Le message n'est pas supprimé : `change_message_visibility(VisibilityTimeout=0)` le rend tout de suite re-livrable, et après 3 réceptions la `RedrivePolicy` l'envoie dans `jobs-dlq`. Observé avec `ceci n est pas du JSON` : 3 échecs dans les logs, puis 1 message en DLQ ; le job valide envoyé juste après est passé à `DONE`.
 
 **Q3.** Pourquoi un long polling (`WaitTimeSeconds=10`) plutôt qu'une boucle `receive_message` + `sleep(1)` ?
 
-> …
+> Avec `sleep(1)`, une queue vide coûte une requête par seconde et par replica, pour rien, et un message attend jusqu'à 1 s avant d'être lu. En long polling, SQS garde la requête ouverte et répond **dès** qu'un message arrive (ou au bout de 10 s) : beaucoup moins de requêtes vides, et une réception immédiate.
+> 10 s reste inférieur au `stop_grace_period: 15s` : sur SIGTERM, le worker finit le polling et le message en cours puis sort. Mesuré : `time docker compose stop worker` → entre 1,5 s et 7 s selon le moment du polling où arrive le SIGTERM, donc toujours sous 15 s ; logs « signal 15 reçu » puis « arrêt propre ».
 
 **Q4.** Avec 2 replicas du worker en Swarm, comment SQS évite-t-il qu'un même message soit traité par les deux en même temps ? Montrez-le avec une requête PromQL.
 
-> …
+> Grâce au **visibility timeout** : quand un replica reçoit un message, SQS le rend invisible pour tous les autres consommateurs pendant ce délai (30 s). Le second replica ne peut pas le recevoir tant que le premier ne l'a pas supprimé ou rendu.
+> Mesuré en Swarm (1 nœud, `worker` 2/2) après `./scripts/load.sh 200 8` : 200 réponses `202`, puis dans Prometheus :
+>
+> ```text
+> sum by (instance) (rate(jobs_processed_total[1m]))   10.0.2.2:9100 → 1.79   10.0.2.3:9100 → 1.78
+> sum by (instance) (jobs_processed_total)             10.0.2.2:9100 → 100    10.0.2.3:9100 → 100
+> sum(jobs_failed_total)                               0
+> ```
+>
+> Les deux replicas se partagent le débit à parts égales, et 100 + 100 = 200 jobs envoyés : aucun message n'a été traité deux fois. `sum(increase(jobs_processed_total[5m]))` affichait 211,6 et non 200, parce que `increase()` extrapole aux bords de la fenêtre. Pour un total exact, il vaut mieux lire les compteurs eux-mêmes.
+> Conditions du test, toutes sur les branches des PR #13, #14, #19, #20, #21 et #5 fusionnées localement : l'API utilisée était un remplissage local minimal du contrat (non commité), car l'API n'était pas encore livrée. Le noyau de l'environnement de test n'a pas IPVS, donc les services étaient en `endpoint_mode: dnsrr` avec des ports en mode `host` (l'API n'avait donc qu'1 replica sur 2). Rien de tout cela ne change la répartition SQS entre les workers.
 
 ## 3. Rôle Plateforme — @glic0z
 
