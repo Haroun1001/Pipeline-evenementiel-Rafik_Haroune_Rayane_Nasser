@@ -22,7 +22,7 @@
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_INFRA | Plateforme | <nom prénom> |
+| @glic0z | Plateforme | Nasser |
 
 ### Rôle 4 — CI & Ops
 
