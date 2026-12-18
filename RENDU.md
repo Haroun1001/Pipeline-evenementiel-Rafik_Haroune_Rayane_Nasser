@@ -45,9 +45,17 @@
 
 **Q4.** Avec 2 replicas du worker en Swarm, comment SQS évite-t-il qu'un même message soit traité par les deux en même temps ? Montrez-le avec une requête PromQL.
 
-> Grâce au **visibility timeout** : quand un replica reçoit un message, SQS le rend invisible pour tous les autres consommateurs pendant le visibility timeout (30 s). Le second replica ne peut pas le recevoir tant que le premier ne l'a pas supprimé ou rendu.
-> Mesure réelle, mais en **compose** (`--scale worker=2`) et non en Swarm : 200 jobs envoyés directement dans SQS (l'API, dont dépend `./scripts/load.sh`, et `stack.yml` n'étaient pas encore prêts). Compteurs `jobs_processed_total` lus sur chaque replica : `worker-1` +100, `worker-2` +100, donc 200 au total = 200 envoyés, aucun doublon ; 200 items `DONE`, queue vide.
-> Requêtes à utiliser dans Prometheus : `sum by (instance) (rate(jobs_processed_total[1m]))` (le débit est partagé entre les replicas) et `sum(increase(jobs_processed_total[5m]))` (égal au nombre de jobs envoyés). **Pas encore exécutées en Swarm avec `./scripts/load.sh 200 8`** : sortie à ajouter quand la stack sera en place.
+> Grâce au **visibility timeout** : quand un replica reçoit un message, SQS le rend invisible pour tous les autres consommateurs pendant ce délai (30 s). Le second replica ne peut pas le recevoir tant que le premier ne l'a pas supprimé ou rendu.
+> Mesuré en Swarm (1 nœud, `worker` 2/2) après `./scripts/load.sh 200 8` : 200 réponses `202`, puis dans Prometheus :
+>
+> ```text
+> sum by (instance) (rate(jobs_processed_total[1m]))   10.0.2.2:9100 → 1.79   10.0.2.3:9100 → 1.78
+> sum by (instance) (jobs_processed_total)             10.0.2.2:9100 → 100    10.0.2.3:9100 → 100
+> sum(jobs_failed_total)                               0
+> ```
+>
+> Les deux replicas se partagent le débit à parts égales, et 100 + 100 = 200 jobs envoyés : aucun message n'a été traité deux fois. `sum(increase(jobs_processed_total[5m]))` affichait 211,6 et non 200, parce que `increase()` extrapole aux bords de la fenêtre. Pour un total exact, il vaut mieux lire les compteurs eux-mêmes.
+> Conditions du test, toutes sur les branches des PR #13, #14, #19, #20, #21 et #5 fusionnées localement : l'API utilisée était un remplissage local minimal du contrat (non commité), car l'API n'était pas encore livrée. Le noyau de l'environnement de test n'a pas IPVS, donc les services étaient en `endpoint_mode: dnsrr` avec des ports en mode `host` (l'API n'avait donc qu'1 replica sur 2). Rien de tout cela ne change la répartition SQS entre les workers.
 
 ## 3. Rôle Plateforme — @…
 
