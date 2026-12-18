@@ -41,7 +41,7 @@
 **Q3.** Pourquoi un long polling (`WaitTimeSeconds=10`) plutôt qu'une boucle `receive_message` + `sleep(1)` ?
 
 > Avec `sleep(1)`, une queue vide coûte une requête par seconde et par replica, pour rien, et un message attend jusqu'à 1 s avant d'être lu. En long polling, SQS garde la requête ouverte et répond **dès** qu'un message arrive (ou au bout de 10 s) : beaucoup moins de requêtes vides, et une réception immédiate.
-> 10 s reste inférieur au `stop_grace_period: 15s` : sur SIGTERM, le worker finit le polling et le message en cours puis sort. Mesuré : `time docker compose stop worker` → 1,5 s, logs « signal 15 reçu » puis « arrêt propre ».
+> 10 s reste inférieur au `stop_grace_period: 15s` : sur SIGTERM, le worker finit le polling et le message en cours puis sort. Mesuré : `time docker compose stop worker` → entre 1,5 s et 7 s selon le moment du polling où arrive le SIGTERM, donc toujours sous 15 s ; logs « signal 15 reçu » puis « arrêt propre ».
 
 **Q4.** Avec 2 replicas du worker en Swarm, comment SQS évite-t-il qu'un même message soit traité par les deux en même temps ? Montrez-le avec une requête PromQL.
 
