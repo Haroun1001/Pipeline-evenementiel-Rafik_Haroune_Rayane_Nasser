@@ -30,7 +30,7 @@
 
 **Q1.** Que se passe-t-il si le worker plante **entre** `receive_message` et `delete_message` ? Le fichier est-il perdu ? Peut-il être traité deux fois ?
 
-> Le fichier n'est pas perdu : un message reçu est seulement *invisible* pendant le visibility timeout (60 s sur `jobs`). Sans `delete_message`, il revient dans la queue et un worker le retraite. Observé contre Floci, workers arrêtés : message reçu sans delete, absent à t+5 s, revenu à t+60 s avec `ApproximateReceiveCount = 2`.
+> Le fichier n'est pas perdu : un message reçu est seulement *invisible* pendant le visibility timeout de `jobs` (30 s, valeur par défaut : l'init ne le change pas). Sans `delete_message`, il revient dans la queue et un worker le retraite. Observé contre Floci avec l'init de la PR #19, workers arrêtés : message reçu sans delete, revenu à t+30 s avec `ApproximateReceiveCount = 2`.
 > Il peut donc être traité **deux fois** (livraison « au moins une fois »). C'est sans danger ici : `update_item` écrit le même résultat pour le même fichier (traitement idempotent), et les champs de l'API (`filename`, `submitted_at`) sont conservés.
 
 **Q2.** Quelle différence faites-vous entre une erreur « définitive » (→ `FAILED`) et une erreur « passagère » (→ retry puis DLQ) ? Donnez un exemple de chaque.
@@ -45,7 +45,7 @@
 
 **Q4.** Avec 2 replicas du worker en Swarm, comment SQS évite-t-il qu'un même message soit traité par les deux en même temps ? Montrez-le avec une requête PromQL.
 
-> Grâce au **visibility timeout** : quand un replica reçoit un message, SQS le rend invisible pour tous les autres consommateurs pendant 60 s. Le second replica ne peut pas le recevoir tant que le premier ne l'a pas supprimé ou rendu.
+> Grâce au **visibility timeout** : quand un replica reçoit un message, SQS le rend invisible pour tous les autres consommateurs pendant le visibility timeout (30 s). Le second replica ne peut pas le recevoir tant que le premier ne l'a pas supprimé ou rendu.
 > Mesure réelle, mais en **compose** (`--scale worker=2`) et non en Swarm : 200 jobs envoyés directement dans SQS (l'API, dont dépend `./scripts/load.sh`, et `stack.yml` n'étaient pas encore prêts). Compteurs `jobs_processed_total` lus sur chaque replica : `worker-1` +100, `worker-2` +100, donc 200 au total = 200 envoyés, aucun doublon ; 200 items `DONE`, queue vide.
 > Requêtes à utiliser dans Prometheus : `sum by (instance) (rate(jobs_processed_total[1m]))` (le débit est partagé entre les replicas) et `sum(increase(jobs_processed_total[5m]))` (égal au nombre de jobs envoyés). **Pas encore exécutées en Swarm avec `./scripts/load.sh 200 8`** : sortie à ajouter quand la stack sera en place.
 
