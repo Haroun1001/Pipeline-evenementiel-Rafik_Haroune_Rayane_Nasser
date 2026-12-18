@@ -11,19 +11,35 @@ x-aws-env: &aws-env
   QUEUE_NAME: jobs
   TABLE_NAME: results
 
-# TODO(infra): durcir api et worker avec cette ancre (à fusionner avec `<<: *hardening`) :
-#   user "10001", cap_drop [ALL], read_only true + tmpfs /tmp, security_opt no-new-privileges:true
-x-hardening: &hardening {}
+# Durcissement commun à api et worker (fusionné par `<<: *hardening`) :
+# UID fixe non-root, aucune capability Linux, système de fichiers racine en lecture seule
+# (seul /tmp est inscriptible, en mémoire) et pas d'élévation de privilèges (setuid).
+x-hardening: &hardening
+  user: "10001"
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: [no-new-privileges:true]
+
+# Les images slim n'ont pas curl : on teste l'URL avec le Python de l'image.
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 5
+  start_period: 15s
 
 services:
   floci:
     image: floci/floci:2.6.0
     environment:
       FLOCI_HOSTNAME: floci             # sinon les QueueUrl SQS pointent vers localhost
-      # TODO(infra): activer la persistance (FLOCI_STORAGE_MODE, FLOCI_STORAGE_PERSISTENT_PATH)
+      FLOCI_STORAGE_MODE: persistent    # S3/SQS/DynamoDB survivent à `docker compose down`
+      FLOCI_STORAGE_PERSISTENT_PATH: /app/data
+    volumes:
+      - floci-data:/app/data
     ports:
-      - "127.0.0.1:4566:4566"          # pratique pour déboguer avec `aws --endpoint-url`
-    # TODO(infra): monter le named volume floci-data et n'attacher Floci qu'au réseau back
+      - "127.0.0.1:4566:4566"          # pratique pour déboguer avec `aws --endpoint-url` (loopback uniquement)
+    networks: [back]
     # healthcheck : fourni par l'image Floci (GET /_floci/init)
 
   init:
@@ -32,6 +48,7 @@ services:
     environment: *aws-env
     volumes:
       - ./infra/init:/init:ro
+    networks: [back]
     depends_on:
       floci:
         condition: service_healthy
@@ -44,13 +61,19 @@ services:
         APP_VERSION: ${TAG:-1.0.0}
     image: ${REGISTRY:-localhost:5000}/pipeline-api:${TAG:-1.0.0}
     <<: *hardening
+    # gunicorn ≥ 27 crée son socket de contrôle dans /.gunicorn : un tmpfs de plus plutôt que
+    # de renoncer à read_only (sinon « Read-only file system: '/.gunicorn' » au démarrage)
+    tmpfs: [/tmp, /.gunicorn]
     environment: *aws-env
     ports:
       - "8000:8000"
+    networks: [front, back]            # parle aux clients (front) ET à Floci (back)
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
     depends_on:
       init:
         condition: service_completed_successfully
-    # TODO(infra): l'API parle aux clients (front) ET à Floci (back)
 
   worker:
     build: ./worker
@@ -58,17 +81,22 @@ services:
     <<: *hardening
     environment: *aws-env
     stop_grace_period: 15s             # laisse le temps de finir le long polling (10 s)
+    networks: [back]                   # aucun port publié, injoignable depuis front
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/metrics', timeout=3)"]
     depends_on:
       init:
         condition: service_completed_successfully
-    # TODO(infra): le worker ne doit être joignable QUE depuis le réseau back
 
   prometheus:
     image: prom/prometheus:v3.16.0
     volumes:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus    # séries temporelles conservées entre deux `up`
     ports:
       - "9090:9090"
+    networks: [front, back]            # UI sur front, scrape de api/worker sur back
 
   grafana:
     image: grafana/grafana:13.3.2
@@ -78,11 +106,19 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
+      - grafana-data:/var/lib/grafana  # base SQLite (utilisateurs, préférences)
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
       - "3000:3000"
+    networks: [front]                  # ne parle qu'à Prometheus
     depends_on: [prometheus]
 
-# TODO(infra): déclarer les réseaux front et back, et les named volumes
-#   floci-data, prometheus-data, grafana-data.
+networks:
+  front: {}                            # exposé aux utilisateurs : api, prometheus, grafana
+  back: {}                             # données et traitements internes : floci, init, api, worker, prometheus
+
+volumes:
+  floci-data:
+  prometheus-data:
+  grafana-data:
