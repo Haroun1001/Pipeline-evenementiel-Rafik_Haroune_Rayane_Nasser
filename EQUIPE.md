@@ -16,7 +16,7 @@
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_WORKER | Worker | <nom prénom> |
+| @RayenTrabelsi-cell | Worker | Rayen Trabelsi |
 
 ### Rôle 3 — Plateforme
 
