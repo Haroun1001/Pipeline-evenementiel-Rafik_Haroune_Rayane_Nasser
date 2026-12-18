@@ -10,7 +10,7 @@
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_API | API | <nom prénom> |
+| @rafikdzfcb | API | hassan-kabary Rafik |
 
 ### Rôle 2 — Worker
 
