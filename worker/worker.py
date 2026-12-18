@@ -99,18 +99,16 @@ def process(body, s3, table):
             raise PermanentError(f"fichier introuvable : s3://{bucket}/{key}", job_id) from exc
         raise  # erreur S3 transitoire : retry
     stats = compute_stats(data)
-    # update_item (et non put_item) : on conserve les champs écrits par l'API (submitted_at...).
+    # update_item (et non put_item) : on conserve les champs écrits par l'API (filename, submitted_at).
     # status, lines et bytes sont des mots réservés DynamoDB : passage par ExpressionAttributeNames.
     table.update_item(
         Key={"job_id": job_id},
         UpdateExpression=(
-            "SET #s = :s, filename = :f, s3_key = :k, #l = :l, words = :w, #b = :b, sha256 = :h, finished_at = :t"
+            "SET #s = :s, #l = :l, words = :w, #b = :b, sha256 = :h, processed_at = :t"
         ),
         ExpressionAttributeNames={"#s": "status", "#l": "lines", "#b": "bytes"},
         ExpressionAttributeValues={
             ":s": "DONE",
-            ":f": msg.get("filename") or key.rsplit("/", 1)[-1],
-            ":k": key,
             ":l": stats["lines"],
             ":w": stats["words"],
             ":b": stats["bytes"],
@@ -124,7 +122,7 @@ def mark_failed(table, job_id, error):
     """Écrit l'état FAILED (status et error sont des mots réservés DynamoDB)."""
     table.update_item(
         Key={"job_id": job_id},
-        UpdateExpression="SET #s = :s, #e = :e, finished_at = :t",
+        UpdateExpression="SET #s = :s, #e = :e, processed_at = :t",
         ExpressionAttributeNames={"#s": "status", "#e": "error"},
         ExpressionAttributeValues={":s": "FAILED", ":e": error[:200], ":t": now()},
     )
