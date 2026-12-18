@@ -24,7 +24,9 @@ Worker
 | #19 | Init AWS lancée 2 fois sur un Floci neuf (idempotente), `RedrivePolicy` avec `maxReceiveCount=3`, `check.sh worker` OK ; remarque : `VisibilityTimeout` reste à 30 s par défaut |
 | #20 | Compose durci : worker en lecture seule, non-root, réseau `back` seul ; écriture refusée dans `/app`, autorisée dans `/tmp` ; `check.sh worker` 10/10 ; arrêt en 7 s |
 | #6 | PR d'équipe CI & Ops : placeholders `@LOGIN_OPS` remplacés, format du tableau conservé, `Refs #7`, merge sans conflit (`git merge-tree`) |
-| #22 | PR d'équipe API : tableau d'`EQUIPE.md` cassé (en-tête supprimé), fiche restée en placeholder, « Closes #Refs #7 » dans la description : corrections proposées |
+| #22 | PR d'équipe API : 1re version, tableau d'`EQUIPE.md` cassé et lignes Worker et Plateforme remises en placeholder → changements demandés ; version corrigée (cf001ff) : seule `@LOGIN_API` change → approuvée |
+| #28 | RENDU Plateforme : vérifié en Swarm que `worker` et `tasks.worker` ne se résolvent pas depuis `front`, alors que `back` voit les 2 replicas |
+| #29 | Fiche Plateforme : PR, issues et reviews citées vérifiées |
 
 ## Une difficulté rencontrée et comment je l'ai résolue
 
