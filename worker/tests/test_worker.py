@@ -58,7 +58,8 @@ def test_valid_message_gives_done(aws_env):
     item = table.get_item(Key={"job_id": "j1"})["Item"]
     assert item["status"] == "DONE"
     assert (item["lines"], item["words"], item["bytes"]) == (2, 3, 6)
-    assert item["filename"] == "a.txt"
+    assert item["sha256"] == hashlib.sha256(b"a b\nc\n").hexdigest() and "processed_at" in item
+    assert "filename" not in item  # écrit par l'API seulement (contrat)
     # le message a été supprimé de la queue
     attrs = sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["All"])["Attributes"]
     assert attrs["ApproximateNumberOfMessages"] == "0"
@@ -87,3 +88,44 @@ def test_sigterm_stops_loop():
     worker.running = True
     worker.stop(15, None)
     assert worker.running is False
+
+
+def test_compute_stats_empty_file():
+    stats = worker.compute_stats(b"")
+    assert (stats["lines"], stats["words"], stats["bytes"]) == (0, 0, 0)
+    assert stats["sha256"] == hashlib.sha256(b"").hexdigest()
+
+
+def test_compute_stats_known_sha256():
+    assert worker.compute_stats(b"abc")["sha256"] == (
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    )
+
+
+def test_missing_object_message_is_deleted_and_failed_counted(aws_env):
+    s3, sqs, url, table = aws_env
+    msg = send_and_receive(sqs, url, json.dumps({"job_id": "j3", "bucket": "uploads", "key": "j3/absent"}))
+    worker.handle(msg, sqs, url, s3, table)
+    item = table.get_item(Key={"job_id": "j3"})["Item"]
+    assert item["status"] == "FAILED" and "processed_at" in item
+    assert sqs.receive_message(QueueUrl=url).get("Messages") is None
+
+
+def test_missing_field_is_retried_not_crashing(aws_env):
+    s3, sqs, url, table = aws_env
+    msg = send_and_receive(sqs, url, json.dumps({"bucket": "uploads"}))
+    worker.handle(msg, sqs, url, s3, table)
+    assert sqs.receive_message(QueueUrl=url)["Messages"]
+
+
+def test_done_keeps_fields_written_by_api(aws_env):
+    s3, sqs, url, table = aws_env
+    table.put_item(
+        Item={"job_id": "j4", "status": "PENDING", "filename": "b.txt", "submitted_at": "2026-01-01T00:00:00Z"}
+    )
+    s3.put_object(Bucket="uploads", Key="j4/b.txt", Body=b"x")
+    msg = send_and_receive(sqs, url, json.dumps({"job_id": "j4", "bucket": "uploads", "key": "j4/b.txt"}))
+    worker.handle(msg, sqs, url, s3, table)
+    item = table.get_item(Key={"job_id": "j4"})["Item"]
+    assert item["status"] == "DONE" and item["submitted_at"] == "2026-01-01T00:00:00Z"
+    assert item["filename"] == "b.txt"
